@@ -7,23 +7,24 @@ export class CameraManager {
       audio: false,
       ...config
     }
-    
+
     this.eventBus = config.eventBus
     this.isInitialized = false
     this.isStreaming = false
-    
+
     // Media elements
     this.videoElement = null
     this.canvasElement = null
     this.ctx = null
     this.stream = null
-    
+    this.facingMode = 'environment' // Default to back camera
+
     // State tracking
     this.currentFrame = null
     this.frameCount = 0
     this.startTime = null
     this.lastCaptureTime = 0
-    
+
     // Performance metrics
     this.metrics = {
       fps: 0,
@@ -31,7 +32,7 @@ export class CameraManager {
       latency: 0,
       frameDrops: 0
     }
-    
+
     // Debug info
     this.debugInfo = {
       browserSupport: null,
@@ -48,26 +49,26 @@ export class CameraManager {
   async initialize() {
     try {
       console.log('📹 Initializing Camera Manager...')
-      
+
       // Enhanced browser support check
       await this.checkBrowserSupport()
-      
+
       // Get DOM elements
       this.setupDOMElements()
-      
+
       // Setup video element event listeners
       this.setupVideoEventListeners()
-      
+
       // Setup UI event listeners
       this.setupUIEventListeners()
-      
+
       // Get available devices
       await this.enumerateDevices()
-      
+
       this.isInitialized = true
       console.log('✅ Camera Manager initialized successfully')
       console.log('📹 Debug info:', this.debugInfo)
-      
+
     } catch (error) {
       console.error('❌ Camera Manager initialization failed:', error)
       this.debugInfo.lastError = error.message
@@ -80,7 +81,7 @@ export class CameraManager {
    */
   async checkBrowserSupport() {
     console.log('📹 Checking browser support...')
-    
+
     const support = {
       mediaDevices: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia),
       legacyGetUserMedia: !!(navigator.getUserMedia || navigator.webkitGetUserMedia || navigator.mozGetUserMedia),
@@ -89,15 +90,15 @@ export class CameraManager {
       hostname: location.hostname,
       userAgent: navigator.userAgent
     }
-    
+
     this.debugInfo.browserSupport = support
     console.log('📹 Browser support:', support)
-    
+
     // Check for common issues
     if (!support.mediaDevices && !support.legacyGetUserMedia) {
       throw new Error('getUserMedia is not supported in this browser')
     }
-    
+
     if (!support.isSecureContext) {
       console.error('📹 Security context issue:', {
         protocol: location.protocol,
@@ -106,7 +107,7 @@ export class CameraManager {
       })
       throw new Error('Camera access requires HTTPS or localhost. Current protocol: ' + location.protocol)
     }
-    
+
     return support
   }
 
@@ -115,19 +116,24 @@ export class CameraManager {
    */
   setupDOMElements() {
     console.log('📹 Setting up DOM elements...')
-    
-    this.videoElement = document.getElementById('videoElement')
-    this.canvasElement = document.getElementById('capturedCanvas')
-    
+
+    // Try new IDs first
+    this.videoElement = document.getElementById('cameraFeed')
+    this.canvasElement = document.getElementById('captureCanvas')
+
+    // Fallback to old IDs if new ones not found (for compatibility)
+    if (!this.videoElement) this.videoElement = document.getElementById('videoElement')
+    if (!this.canvasElement) this.canvasElement = document.getElementById('capturedCanvas')
+
     console.log('📹 DOM elements found:', {
       video: !!this.videoElement,
       canvas: !!this.canvasElement
     })
-    
+
     if (!this.videoElement || !this.canvasElement) {
-      throw new Error('Required DOM elements not found. Make sure videoElement and capturedCanvas exist.')
+      throw new Error('Required DOM elements not found. Make sure videoElement/cameraFeed and capturedCanvas/captureCanvas exist.')
     }
-    
+
     this.ctx = this.canvasElement.getContext('2d')
     console.log('📹 Canvas context created:', !!this.ctx)
   }
@@ -138,29 +144,29 @@ export class CameraManager {
   async enumerateDevices() {
     try {
       console.log('📹 Enumerating devices...')
-      
+
       if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
         console.warn('📹 Device enumeration not supported')
         return []
       }
-      
+
       const devices = await navigator.mediaDevices.enumerateDevices()
       const videoDevices = devices.filter(device => device.kind === 'videoinput')
-      
+
       this.debugInfo.availableDevices = videoDevices.map(device => ({
         deviceId: device.deviceId,
         label: device.label || `Camera ${videoDevices.indexOf(device) + 1}`,
         kind: device.kind
       }))
-      
+
       console.log(`📹 Found ${videoDevices.length} video devices:`, this.debugInfo.availableDevices)
-      
+
       if (videoDevices.length === 0) {
         console.warn('📹 No camera devices found on this system')
       }
-      
+
       return videoDevices
-      
+
     } catch (error) {
       console.error('📹 Device enumeration failed:', error)
       return []
@@ -177,21 +183,21 @@ export class CameraManager {
       console.log('📹 Video metadata loaded')
       this.onVideoLoaded()
     })
-    
+
     this.videoElement.addEventListener('playing', () => {
       console.log('📹 Video playing')
       this.onVideoPlaying()
     })
-    
+
     this.videoElement.addEventListener('error', (event) => {
       console.error('📹 Video element error:', event)
       this.onVideoError(event)
     })
-    
+
     this.videoElement.addEventListener('loadstart', () => {
       console.log('📹 Video loading started')
     })
-    
+
     this.videoElement.addEventListener('canplay', () => {
       console.log('📹 Video can start playing')
     })
@@ -201,7 +207,37 @@ export class CameraManager {
    * Setup UI event listeners
    */
   setupUIEventListeners() {
-    // Start camera button
+    // Manual start camera button (Overlay)
+    const manualStartBtn = document.getElementById('manualStartBtn')
+    if (manualStartBtn) {
+      manualStartBtn.addEventListener('click', async () => {
+        console.log('📹 Manual start camera button clicked')
+
+        // Hide overlay immediately to show feedback
+        const overlay = document.getElementById('startCameraOverlay')
+        if (overlay) {
+          overlay.style.opacity = '0.5'
+          overlay.style.pointerEvents = 'none'
+        }
+
+        try {
+          await this.start()
+          // If successful, remove overlay
+          if (overlay) {
+            overlay.style.display = 'none'
+          }
+        } catch (error) {
+          // If failed, show overlay again
+          if (overlay) {
+            overlay.style.opacity = '1'
+            overlay.style.pointerEvents = 'auto'
+          }
+          console.error('Failed to start camera from manual button', error)
+        }
+      })
+    }
+
+    // Start camera button (Debug/Dev)
     const startBtn = document.getElementById('startCameraBtn')
     if (startBtn) {
       startBtn.addEventListener('click', () => {
@@ -209,9 +245,9 @@ export class CameraManager {
         this.start()
       })
     } else {
-      console.warn('📹 Start camera button not found')
+      // console.warn('📹 Start camera button not found') // Suppress warning as it might not exist in new UI
     }
-    
+
     // Stop camera button
     const stopBtn = document.getElementById('stopCameraBtn')
     if (stopBtn) {
@@ -220,9 +256,9 @@ export class CameraManager {
         this.stop()
       })
     } else {
-      console.warn('📹 Stop camera button not found')
+      // console.warn('📹 Stop camera button not found')
     }
-    
+
     // Capture button
     const captureBtn = document.getElementById('captureBtn')
     if (captureBtn) {
@@ -231,7 +267,7 @@ export class CameraManager {
         this.captureFrame()
       })
     } else {
-      console.warn('📹 Capture button not found')
+      // console.warn('📹 Capture button not found')
     }
   }
 
@@ -243,26 +279,26 @@ export class CameraManager {
       console.log('📹 Camera already streaming')
       return
     }
-    
+
     try {
       console.log('📹 Starting camera...')
-      
+
       // Build constraints with fallbacks
       const constraints = this.buildConstraintsWithFallbacks()
       console.log('📹 Using constraints:', constraints)
-      
+
       // Try to get user media
       this.stream = await this.getUserMediaWithFallbacks(constraints)
       console.log('📹 Got media stream:', this.stream)
-      
+
       // Set stream to video element
       this.videoElement.srcObject = this.stream
       console.log('📹 Stream assigned to video element')
-      
+
       // Wait for video to be ready
       await this.waitForVideoReady()
       console.log('📹 Video is ready')
-      
+
       // Get actual capabilities
       const videoTrack = this.stream.getVideoTracks()[0]
       if (videoTrack) {
@@ -270,43 +306,43 @@ export class CameraManager {
         const settings = videoTrack.getSettings?.()
         console.log('📹 Track capabilities:', capabilities)
         console.log('📹 Track settings:', settings)
-        
+
         if (settings) {
           this.metrics.resolution = `${settings.width || 0}x${settings.height || 0}`
           this.metrics.fps = settings.frameRate || 0
         }
       }
-      
+
       this.isStreaming = true
       this.startTime = Date.now()
       this.frameCount = 0
-      
+
       // Update UI
       this.updateCameraControls(true)
       this.updateCameraStats()
-      
+
       // Emit event
       this.eventBus?.emit('camera:started', {
         resolution: this.metrics.resolution,
         debugInfo: this.debugInfo
       })
-      
+
       console.log('✅ Camera started successfully')
-      
+
     } catch (error) {
       console.error('❌ Failed to start camera:', error)
-      
+
       // Enhanced error handling
       const errorInfo = this.analyzeError(error)
       this.debugInfo.lastError = errorInfo
-      
+
       console.log('📹 Error analysis:', errorInfo)
-      
+
       this.eventBus?.emit('camera:error', errorInfo)
-      
+
       // Show user-friendly error message
       this.showUserFriendlyError(errorInfo)
-      
+
       throw error
     }
   }
@@ -325,7 +361,7 @@ export class CameraManager {
       },
       audio: this.config.audio
     }
-    
+
     return idealConstraints
   }
 
@@ -336,7 +372,7 @@ export class CameraManager {
     const attempts = [
       // Try with full constraints
       constraints,
-      
+
       // Fallback 1: Lower resolution
       {
         video: {
@@ -346,34 +382,34 @@ export class CameraManager {
         },
         audio: false
       },
-      
+
       // Fallback 2: Basic video only
       {
         video: true,
         audio: false
       },
-      
+
       // Fallback 3: Any video device
       {
         video: {}
       }
     ]
-    
+
     for (let i = 0; i < attempts.length; i++) {
       try {
         console.log(`📹 Attempt ${i + 1}:`, attempts[i])
-        
+
         // Try modern API first
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
           return await navigator.mediaDevices.getUserMedia(attempts[i])
         }
-        
+
         // Fallback to legacy API
         return await this.getLegacyUserMedia(attempts[i])
-        
+
       } catch (error) {
         console.log(`📹 Attempt ${i + 1} failed:`, error.message)
-        
+
         if (i === attempts.length - 1) {
           throw error // Re-throw the last error
         }
@@ -386,15 +422,15 @@ export class CameraManager {
    */
   getLegacyUserMedia(constraints) {
     return new Promise((resolve, reject) => {
-      const getUserMedia = navigator.getUserMedia || 
-                          navigator.webkitGetUserMedia || 
-                          navigator.mozGetUserMedia
-      
+      const getUserMedia = navigator.getUserMedia ||
+        navigator.webkitGetUserMedia ||
+        navigator.mozGetUserMedia
+
       if (!getUserMedia) {
         reject(new Error('getUserMedia not supported'))
         return
       }
-      
+
       getUserMedia.call(navigator, constraints, resolve, reject)
     })
   }
@@ -411,7 +447,7 @@ export class CameraManager {
       suggestions: [],
       canRetry: false
     }
-    
+
     switch (error.name) {
       case 'NotAllowedError':
       case 'PermissionDeniedError':
@@ -425,7 +461,7 @@ export class CameraManager {
         ]
         errorInfo.canRetry = true
         break
-        
+
       case 'NotFoundError':
       case 'DevicesNotFoundError':
         errorInfo.type = 'no-device'
@@ -436,7 +472,7 @@ export class CameraManager {
           'Try restarting your browser'
         ]
         break
-        
+
       case 'NotReadableError':
       case 'TrackStartError':
         errorInfo.type = 'device-busy'
@@ -448,7 +484,7 @@ export class CameraManager {
         ]
         errorInfo.canRetry = true
         break
-        
+
       case 'OverconstrainedError':
         errorInfo.type = 'constraints'
         errorInfo.userMessage = 'Camera settings not supported'
@@ -458,7 +494,7 @@ export class CameraManager {
         ]
         errorInfo.canRetry = true
         break
-        
+
       case 'SecurityError':
         errorInfo.type = 'security'
         errorInfo.userMessage = 'Camera access blocked due to security restrictions'
@@ -467,7 +503,7 @@ export class CameraManager {
           'Check if your browser blocks camera access on this site'
         ]
         break
-        
+
       default:
         if (error.message.includes('https') || error.message.includes('secure')) {
           errorInfo.type = 'security'
@@ -479,7 +515,7 @@ export class CameraManager {
         }
         break
     }
-    
+
     return errorInfo
   }
 
@@ -488,7 +524,7 @@ export class CameraManager {
    */
   showUserFriendlyError(errorInfo) {
     const message = `${errorInfo.userMessage}\n\nSuggestions:\n${errorInfo.suggestions.join('\n')}`
-    
+
     // Try to show via UI manager, fallback to alert
     if (this.eventBus) {
       this.eventBus.emit('ui:show-error', {
@@ -510,7 +546,7 @@ export class CameraManager {
       const timeout = setTimeout(() => {
         reject(new Error('Video loading timeout after 10 seconds'))
       }, 10000)
-      
+
       const checkReady = () => {
         if (this.videoElement.readyState >= 2) { // HAVE_CURRENT_DATA
           clearTimeout(timeout)
@@ -519,57 +555,107 @@ export class CameraManager {
           setTimeout(checkReady, 100)
         }
       }
-      
+
       checkReady()
     })
+  }
+
+  /**
+   * Flip camera between front and back
+   */
+  async flipCamera() {
+    if (!this.isStreaming) return
+
+    // Toggle mode
+    this.facingMode = this.facingMode === 'environment' ? 'user' : 'environment'
+    console.log('📷 Flipping camera to:', this.facingMode)
+
+    // Stop current stream completely
+    await this.stop()
+
+    // Small delay to ensure hardware release
+    await new Promise(resolve => setTimeout(resolve, 200))
+
+    // Restart with new mode
+    await this.startCamera()
+  }
+
+  /**
+   * Start camera stream
+   */
+  async startCamera() {
+    if (this.isStreaming) return
+
+    try {
+      console.log('📷 Starting camera with mode:', this.facingMode)
+
+      // Optimized constraints for mobile portrait
+      const constraints = {
+        audio: false,
+        video: {
+          facingMode: { exact: this.facingMode }
+        }
+      }
+
+      // Fallback if exact facingMode fails (e.g. on desktop)
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia(constraints)
+      } catch (e) {
+        console.warn('Retrying without exact facingMode...')
+        delete constraints.video.facingMode.exact
+        constraints.video.facingMode = this.facingMode
+        this.stream = await navigator.mediaDevices.getUserMedia(constraints)
+      }
+
+      this.videoElement.srcObject = this.stream
+
+      // Wait for video to be ready
+      await new Promise((resolve) => {
+        this.videoElement.onloadedmetadata = () => {
+          this.videoElement.play()
+          resolve()
+        }
+      })
+
+      this.isStreaming = true
+      this.eventBus?.emit('camera:started')
+      console.log('✅ Camera started successfully')
+
+    } catch (error) {
+      console.error('❌ Error starting camera:', error)
+      this.eventBus?.emit('camera:error', error)
+      throw error
+    }
   }
 
   /**
    * Stop camera stream
    */
   async stop() {
-    if (!this.isStreaming) {
-      console.log('📹 Camera not streaming')
-      return
-    }
-    
-    try {
-      console.log('📹 Stopping camera...')
-      
-      // Stop all tracks
-      if (this.stream) {
-        this.stream.getTracks().forEach(track => {
-          track.stop()
-          console.log(`📹 Stopped ${track.kind} track`)
-        })
-      }
-      
-      // Clear video element
-      this.videoElement.srcObject = null
-      
-      // Reset state
-      this.stream = null
-      this.isStreaming = false
-      this.currentFrame = null
-      
-      // Update UI
-      this.updateCameraControls(false)
-      this.resetCameraStats()
-      
-      // Emit event
-      this.eventBus?.emit('camera:stopped')
-      
-      console.log('✅ Camera stopped successfully')
-      
-    } catch (error) {
-      console.error('❌ Failed to stop camera:', error)
-      this.eventBus?.emit('camera:error', { 
-        message: 'Failed to stop camera',
-        original: error 
+    if (this.stream) {
+      this.stream.getTracks().forEach(track => {
+        track.stop()
+        console.log(`📹 Stopped ${track.kind} track`)
       })
+      this.stream = null
     }
+
+    if (this.videoElement) {
+      this.videoElement.srcObject = null
+    }
+
+    this.isStreaming = false
+    this.currentFrame = null
+
+    // Update UI
+    this.updateCameraControls(false)
+    this.resetCameraStats()
+
+    // Emit event
+    this.eventBus?.emit('camera:stopped')
+    console.log('✅ Camera stopped successfully')
   }
-  
+
   /**
    * Capture frame
    */
@@ -578,52 +664,66 @@ export class CameraManager {
       console.warn('📹 Cannot capture frame - camera not streaming')
       return null
     }
-    
+
     try {
       // Get video dimensions
       const videoWidth = this.videoElement.videoWidth
       const videoHeight = this.videoElement.videoHeight
-      
+
       console.log(`📹 Capturing frame: ${videoWidth}x${videoHeight}`)
-      
+
       if (videoWidth === 0 || videoHeight === 0) {
         throw new Error('Video dimensions not available')
       }
-      
-      // Set canvas size
-      this.canvasElement.width = videoWidth
-      this.canvasElement.height = videoHeight
-      
-      // Draw current frame
-      this.ctx.drawImage(this.videoElement, 0, 0, videoWidth, videoHeight)
-      
-      // Get image data
-      const imageDataUrl = this.canvasElement.toDataURL('image/jpeg', 0.8)
-      const imageData = this.ctx.getImageData(0, 0, videoWidth, videoHeight)
-      
+
+      // Set canvas size (Optimized for performance)
+      const MAX_SIZE = 512
+      let drawWidth = videoWidth
+      let drawHeight = videoHeight
+
+      if (drawWidth > MAX_SIZE || drawHeight > MAX_SIZE) {
+        if (drawWidth > drawHeight) {
+          drawHeight = Math.round((drawHeight * MAX_SIZE) / drawWidth)
+          drawWidth = MAX_SIZE
+        } else {
+          drawWidth = Math.round((drawWidth * MAX_SIZE) / drawHeight)
+          drawHeight = MAX_SIZE
+        }
+      }
+
+      this.canvasElement.width = drawWidth
+      this.canvasElement.height = drawHeight
+
+      // Draw current frame resized
+      this.ctx.drawImage(this.videoElement, 0, 0, drawWidth, drawHeight)
+
+      // Get image data (lower quality for speed)
+      const imageDataUrl = this.canvasElement.toDataURL('image/jpeg', 0.7)
+      const imageData = this.ctx.getImageData(0, 0, drawWidth, drawHeight)
+
       // Store current frame
       this.currentFrame = {
         dataUrl: imageDataUrl,
         imageData: imageData,
         timestamp: Date.now(),
-        width: videoWidth,
-        height: videoHeight
+        width: drawWidth,
+        height: drawHeight
       }
-      
+
       this.lastCaptureTime = Date.now()
       this.frameCount++
-      
+
       // Emit event
       this.eventBus?.emit('camera:frame-captured', this.currentFrame)
-      
+
       console.log(`📹 Frame captured: ${videoWidth}x${videoHeight}`)
       return this.currentFrame
-      
+
     } catch (error) {
       console.error('❌ Failed to capture frame:', error)
-      this.eventBus?.emit('camera:error', { 
+      this.eventBus?.emit('camera:error', {
         message: 'Failed to capture frame',
-        original: error 
+        original: error
       })
       return null
     }
@@ -636,20 +736,20 @@ export class CameraManager {
     if (!this.isStreaming) {
       return null
     }
-    
+
     // Auto-capture if no current frame or frame is old
     const now = Date.now()
     if (!this.currentFrame || (now - this.currentFrame.timestamp) > 1000) {
       return this.captureFrame()
     }
-    
+
     return this.currentFrame
   }
 
   onVideoLoaded() {
     const { videoWidth, videoHeight } = this.videoElement
     console.log(`📹 Video loaded: ${videoWidth}x${videoHeight}`)
-    
+
     this.metrics.resolution = `${videoWidth}x${videoHeight}`
     this.updateCameraStats()
   }
@@ -661,9 +761,9 @@ export class CameraManager {
 
   onVideoError(event) {
     console.error('📹 Video error:', event)
-    this.eventBus?.emit('camera:error', { 
+    this.eventBus?.emit('camera:error', {
       message: 'Video playback error',
-      original: event 
+      original: event
     })
   }
 
@@ -671,31 +771,31 @@ export class CameraManager {
     const startBtn = document.getElementById('startCameraBtn')
     const stopBtn = document.getElementById('stopCameraBtn')
     const captureBtn = document.getElementById('captureBtn')
-    
+
     if (startBtn) startBtn.disabled = cameraActive
     if (stopBtn) stopBtn.disabled = !cameraActive
     if (captureBtn) captureBtn.disabled = !cameraActive
-    
+
     console.log('📹 Updated camera controls:', { cameraActive })
   }
 
   updateCameraStats() {
     const resolutionEl = document.getElementById('cameraResolution')
     const fpsEl = document.getElementById('cameraFPS')
-    
+
     if (resolutionEl) resolutionEl.textContent = this.metrics.resolution
     if (fpsEl) fpsEl.textContent = this.metrics.fps
-    
+
     console.log('📹 Updated camera stats:', this.metrics)
   }
 
   resetCameraStats() {
     const resolutionEl = document.getElementById('cameraResolution')
     const fpsEl = document.getElementById('cameraFPS')
-    
+
     if (resolutionEl) resolutionEl.textContent = '-'
     if (fpsEl) fpsEl.textContent = '0'
-    
+
     this.metrics = {
       fps: 0,
       resolution: '0x0',
@@ -734,9 +834,9 @@ export class CameraManager {
 
   async shutdown() {
     console.log('📹 Shutting down Camera Manager...')
-    
+
     await this.stop()
-    
+
     this.isInitialized = false
     console.log('✅ Camera Manager shut down')
   }

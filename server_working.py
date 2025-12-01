@@ -1,4 +1,4 @@
-from transformers import AutoProcessor, AutoModelForVision2Seq
+from transformers import AutoModelForCausalLM, AutoTokenizer
 from flask import Flask, request, jsonify
 from flask_cors import CORS 
 import torch
@@ -17,13 +17,30 @@ app = Flask(__name__)
 CORS(app)  # Enable CORS for all routes
 
 print("🚀 Loading SmolVLM model for AI Vision Studio - Eyes for the Blind...")
-processor = AutoProcessor.from_pretrained("HuggingFaceTB/SmolVLM-Instruct")
-model = AutoModelForVision2Seq.from_pretrained(
-    "HuggingFaceTB/SmolVLM-Instruct",
-    torch_dtype=torch.bfloat16,
-    device_map="auto"
-)
-print("✅ Model loaded successfully! Ready to serve blind users.")
+# Check for MPS (Apple Silicon)
+device = "cpu"
+if torch.backends.mps.is_available():
+    device = "mps"
+    print("🚀 Using Apple Metal (MPS) acceleration!")
+elif torch.cuda.is_available():
+    device = "cuda"
+    print("🚀 Using CUDA acceleration!")
+
+# Load Moondream2 model (Much faster/lighter)
+print("🚀 Loading Moondream2 model (Optimized for speed)...")
+model_id = "vikhyatk/moondream2"
+revision = "2024-08-26" # Pin revision for stability
+
+model = AutoModelForCausalLM.from_pretrained(
+    model_id, 
+    trust_remote_code=True, 
+    revision=revision,
+    torch_dtype=torch.float16 if device == "mps" else torch.float32
+).to(device)
+
+tokenizer = AutoTokenizer.from_pretrained(model_id, revision=revision)
+
+print("✅ Moondream2 loaded successfully! Ready for real-time analysis.")
 
 # Model performance tracking
 stats = {
@@ -119,8 +136,8 @@ def chat_completions():
         messages = data.get('messages', [])
         
         # Enhanced token limits for accessibility
-        max_tokens = data.get('max_tokens', 300)  # Increased default for detailed descriptions
-        max_tokens = min(max_tokens, 500)  # Cap at 500 for performance
+        max_tokens = data.get('max_tokens', 150)  # Reduced default for speed
+        max_tokens = min(max_tokens, 300)  # Cap at 300 for performance
         
         # Optimized temperature for consistent, detailed responses
         temperature = data.get('temperature', 0.1)
@@ -130,46 +147,43 @@ def chat_completions():
         if not messages:
             return jsonify({"error": "No messages provided"}), 400
             
-        # Extract the user message
-        user_message = messages[-1] if messages else {}
-        content = user_message.get('content', [])
+        # Extract prompt and image
+        text_prompt = "Describe this image."
+        image_data = None
         
-        # Handle both string and list content
+        last_message = messages[-1]
+        content = last_message.get('content')
+        
         if isinstance(content, str):
             text_prompt = content
-            image_data = None
-        else:
-            image_data = None
-            text_prompt = ""
-            
+        elif isinstance(content, list):
             for item in content:
-                if item.get('type') == 'image':
-                    image_url = item.get('image_url', {}).get('url', '')
-                    if image_url.startswith('data:image'):
+                if item.get('type') == 'text':
+                    text_prompt = item.get('text')
+                elif item.get('type') == 'image_url':
+                    url = item.get('image_url', {}).get('url', '')
+                    if url.startswith('data:image'):
                         try:
-                            base64_data = image_url.split(',')[1]
+                            base64_data = url.split(',')[1]
                             image_bytes = base64.b64decode(base64_data)
                             image_data = Image.open(io.BytesIO(image_bytes)).convert('RGB')
-                            
-                            # Enhanced image processing for accessibility
-                            image_data = resize_image_for_accessibility(image_data, max_size=512)
-                            
                             logger.info(f"✅ Image processed: {image_data.size}")
                         except Exception as e:
                             logger.error(f"❌ Image processing error: {e}")
-                            return jsonify({"error": f"Image processing failed: {str(e)}"}), 400
-                elif item.get('type') == 'text':
-                    text_prompt = item.get('text', '')
+                            return jsonify({"error": "Invalid image data"}), 400
         
         # Default to accessibility-focused prompt if none provided
         if not text_prompt:
             text_prompt = "Describe this image in detail for a blind person. Include people, objects, colors, text, lighting, and any safety considerations. Be specific and comprehensive."
-            
-        logger.info(f"📝 Prompt: {text_prompt[:100]}...")
+
+        logger.info(f"📝 Prompt: {text_prompt}")
         
+        if not image_data:
+             return jsonify({"error": "No image provided"}), 400
+            
         # Detect prompt type for optimized processing
         prompt_type = "general"
-        if "blind person" in text_prompt.lower() or "describe" in text_prompt.lower():
+        if "blind" in text_prompt.lower() or "describe" in text_prompt.lower():
             prompt_type = "accessibility"
         elif "text" in text_prompt.lower() and "read" in text_prompt.lower():
             prompt_type = "text_reading"
@@ -180,74 +194,22 @@ def chat_completions():
             
         logger.info(f"🎯 Detected prompt type: {prompt_type}")
             
-        # Prepare messages for SmolVLM format
+        # Prepare image for Moondream
         if image_data:
-            # Enhanced message formatting for better results
-            messages_formatted = [
-                {
-                    "role": "user", 
-                    "content": [
-                        {"type": "image"},
-                        {"type": "text", "text": text_prompt}
-                    ]
-                }
-            ]
+            # Moondream uses a specific encoding method
+            enc_image = model.encode_image(image_data)
             
-            # Apply chat template and process
-            prompt = processor.apply_chat_template(
-                messages_formatted, 
-                add_generation_prompt=True
-            )
-            
-            preprocessing_start = time.time()
-            inputs = processor(
-                text=prompt, 
-                images=[image_data], 
-                return_tensors="pt"
-            )
-            preprocessing_time = time.time() - preprocessing_start
-            logger.info(f"⚡ Input processing: {preprocessing_time:.2f}s")
-            
-            # Move to device
-            inputs = {k: v.to(model.device) for k, v in inputs.items()}
-            
-            logger.info("🤖 Generating response...")
+            logger.info("🤖 Generating response with Moondream...")
             generation_start = time.time()
             
-            # Enhanced generation parameters for accessibility
-            generation_params = {
-                "max_new_tokens": max_tokens,
-                "temperature": temperature,
-                "do_sample": temperature > 0,
-                "pad_token_id": processor.tokenizer.eos_token_id,
-                "eos_token_id": processor.tokenizer.eos_token_id,
-            }
-            
-            # Adjust parameters based on prompt type
-            if prompt_type == "text_reading":
-                generation_params["temperature"] = 0.05  # Very low for accurate text reading
-                generation_params["do_sample"] = False
-            elif prompt_type == "safety":
-                generation_params["temperature"] = 0.1   # Low for consistent safety info
-                generation_params["max_new_tokens"] = min(max_tokens, 400)
-            elif prompt_type == "accessibility":
-                generation_params["max_new_tokens"] = max_tokens  # Full length for detailed descriptions
-            
-            # Generate with enhanced parameters
-            with torch.no_grad():
-                generated_ids = model.generate(
-                    **inputs,
-                    **generation_params
-                )
+            # Generate answer
+            # Moondream's answer method handles tokenization and generation
+            # Generate answer
+            # Using answer_question method which is standard for this model revision
+            generated_text = model.answer_question(enc_image, text_prompt, tokenizer)
             
             generation_time = time.time() - generation_start
             logger.info(f"⚡ Generation time: {generation_time:.2f}s")
-            
-            # Decode only the new tokens
-            generated_text = processor.decode(
-                generated_ids[0][inputs['input_ids'].shape[1]:], 
-                skip_special_tokens=True
-            ).strip()
             
             total_time = time.time() - start_time
             logger.info(f"✅ Generated response in {generation_time:.2f}s (total: {total_time:.2f}s)")
@@ -258,9 +220,9 @@ def chat_completions():
             
             # Enhanced response with accessibility metadata
             response = {
-                "id": f"chatcmpl-smolvlm-{int(time.time())}",
+                "id": f"chatcmpl-moondream-{int(time.time())}",
                 "object": "chat.completion",
-                "model": "HuggingFaceTB/SmolVLM-Instruct",
+                "model": "vikhyatk/moondream2",
                 "choices": [{
                     "index": 0,
                     "message": {
@@ -270,9 +232,9 @@ def chat_completions():
                     "finish_reason": "stop"
                 }],
                 "usage": {
-                    "prompt_tokens": len(inputs['input_ids'][0]),
-                    "completion_tokens": len(generated_ids[0]) - len(inputs['input_ids'][0]),
-                    "total_tokens": len(generated_ids[0])
+                    "prompt_tokens": 0, # Moondream doesn't return this easily
+                    "completion_tokens": len(generated_text.split()),
+                    "total_tokens": 0
                 },
                 "accessibility_metadata": {
                     "prompt_type": prompt_type,
@@ -347,22 +309,10 @@ def warmup():
         test_image = Image.new('RGB', (100, 100), color='white')
         
         # Test processing
-        messages_formatted = [{
-            "role": "user", 
-            "content": [
-                {"type": "image"},
-                {"type": "text", "text": "What do you see?"}
-            ]
-        }]
+        enc_image = model.encode_image(test_image)
+        _ = model.answer_question(enc_image, "What is this?", tokenizer)
         
-        prompt = processor.apply_chat_template(messages_formatted, add_generation_prompt=True)
-        inputs = processor(text=prompt, images=[test_image], return_tensors="pt")
-        inputs = {k: v.to(model.device) for k, v in inputs.items()}
-        
-        with torch.no_grad():
-            generated_ids = model.generate(**inputs, max_new_tokens=10, do_sample=False)
-        
-        return jsonify({"status": "warmed_up", "message": "Model is ready for requests"})
+        return jsonify({"status": "warmed_up", "message": "Moondream2 is ready for requests"})
         
     except Exception as e:
         return jsonify({"error": f"Warmup failed: {str(e)}"}), 500

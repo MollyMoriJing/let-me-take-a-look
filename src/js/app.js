@@ -18,7 +18,7 @@ class AIVisionStudio {
     this.components = new Map()
     this.cleanup = new Set() // Track cleanup functions
     this.initializationPromise = null // Prevent multiple initializations
-    
+
     // Application state with enhanced error tracking
     this.state = {
       cameraActive: false,
@@ -31,7 +31,7 @@ class AIVisionStudio {
       recoveryAttempts: 0,
       maxRecoveryAttempts: 3
     }
-    
+
     // Enhanced configuration
     this.config = {
       camera: {
@@ -40,7 +40,7 @@ class AIVisionStudio {
         facingMode: 'user'
       },
       ai: {
-        serverUrl: 'http://localhost:8000',
+        serverUrl: '', // Empty string means use relative path (proxy)
         timeout: 120000, // 2 minutes
         retryAttempts: 3,
         healthCheckInterval: 15000
@@ -63,10 +63,10 @@ class AIVisionStudio {
         language: 'en-US'
       }
     }
-    
+
     // Setup error boundary before initialization
     this.errorBoundary = this.setupErrorBoundary()
-    
+
     // Initialize with error handling
     this.initialize().catch(error => {
       console.error('💥 Critical initialization error:', error)
@@ -80,11 +80,11 @@ class AIVisionStudio {
   setupErrorBoundary() {
     const originalErrorHandler = window.onerror
     const originalUnhandledRejection = window.onunhandledrejection
-    
+
     // Global error handler
     window.onerror = (message, source, lineno, colno, error) => {
       console.error('💥 Global error caught:', { message, source, lineno, colno, error })
-      
+
       this.state.lastError = {
         type: 'javascript',
         message,
@@ -94,32 +94,32 @@ class AIVisionStudio {
         stack: error?.stack,
         timestamp: Date.now()
       }
-      
+
       this.handleError(error || new Error(message), 'Global JavaScript Error')
-      
+
       if (originalErrorHandler) {
         return originalErrorHandler(message, source, lineno, colno, error)
       }
     }
-    
+
     // Unhandled promise rejection handler
     window.onunhandledrejection = (event) => {
       console.error('💥 Unhandled promise rejection:', event.reason)
-      
+
       this.state.lastError = {
         type: 'promise',
         message: event.reason?.message || 'Unhandled promise rejection',
         stack: event.reason?.stack,
         timestamp: Date.now()
       }
-      
+
       this.handleError(event.reason, 'Unhandled Promise Rejection')
-      
+
       if (originalUnhandledRejection) {
         return originalUnhandledRejection(event)
       }
     }
-    
+
     // Return cleanup function
     return () => {
       window.onerror = originalErrorHandler
@@ -132,7 +132,7 @@ class AIVisionStudio {
    */
   handleError(error, context = 'Unknown') {
     console.error(`❌ Error in ${context}:`, error)
-    
+
     // Show user-friendly error message
     const uiManager = this.components.get('uiManager')
     if (uiManager) {
@@ -143,7 +143,7 @@ class AIVisionStudio {
         { duration: 10000 }
       )
     }
-    
+
     // Attempt recovery if not too many attempts
     if (this.state.recoveryAttempts < this.state.maxRecoveryAttempts) {
       this.attemptRecovery(error, context)
@@ -157,31 +157,31 @@ class AIVisionStudio {
    */
   async attemptRecovery(error, context) {
     this.state.recoveryAttempts++
-    
+
     try {
       console.log(`🔄 Attempting recovery (${this.state.recoveryAttempts}/${this.state.maxRecoveryAttempts})...`)
-      
+
       // Stop any ongoing operations
       if (this.state.realtimeEnabled) {
         await this.safeToggleRealtime(false)
       }
-      
+
       // Check and reinitialize components
       await this.checkComponentHealth()
-      
+
       // Test basic functionality
       await this.performHealthCheck()
-      
+
       console.log('✅ Recovery attempt completed')
-      
+
       const ttsManager = this.components.get('ttsManager')
       if (ttsManager) {
         ttsManager.speak('System recovered from error', { priority: 'high' })
       }
-      
+
     } catch (recoveryError) {
       console.error('💥 Recovery failed:', recoveryError)
-      
+
       if (this.state.recoveryAttempts >= this.state.maxRecoveryAttempts) {
         this.showCriticalError(new Error('Multiple recovery attempts failed'))
       }
@@ -219,7 +219,7 @@ class AIVisionStudio {
       if (aiService && aiService.testConnection) {
         await aiService.testConnection()
       }
-      
+
       // Test camera if active
       const cameraManager = this.components.get('cameraManager')
       if (cameraManager && this.state.cameraActive) {
@@ -228,7 +228,7 @@ class AIVisionStudio {
           console.warn('⚠️ Camera frame not available')
         }
       }
-      
+
     } catch (error) {
       console.warn('⚠️ Health check found issues:', error)
     }
@@ -239,7 +239,7 @@ class AIVisionStudio {
    */
   showCriticalError(error) {
     console.error('💥 Showing critical error UI:', error)
-    
+
     // Create fallback error UI
     const errorContainer = document.createElement('div')
     errorContainer.className = 'critical-error-overlay'
@@ -262,7 +262,7 @@ class AIVisionStudio {
         </details>
       </div>
     `
-    
+
     // Add styles
     const style = document.createElement('style')
     style.textContent = `
@@ -331,7 +331,7 @@ class AIVisionStudio {
         font-size: 0.875rem;
       }
     `
-    
+
     document.head.appendChild(style)
     document.body.appendChild(errorContainer)
   }
@@ -344,7 +344,7 @@ class AIVisionStudio {
     if (this.initializationPromise) {
       return this.initializationPromise
     }
-    
+
     this.initializationPromise = this._initialize()
     return this.initializationPromise
   }
@@ -352,34 +352,34 @@ class AIVisionStudio {
   async _initialize() {
     try {
       console.log(`🚀 Initializing AI Vision Studio v${this.version} - Eyes for the Blind`)
-      
+
       // Show loading overlay
       this.showLoadingOverlay(true)
-      
+
       // Wait for DOM to be ready
       await this.waitForDOM()
-      
+
       // Initialize event bus (central communication)
       this.eventBus = new EventBus()
       this.components.set('eventBus', this.eventBus)
-      
+
       // Initialize core components with timeout
       await Promise.race([
         this.initializeComponents(),
-        new Promise((_, reject) => 
+        new Promise((_, reject) =>
           setTimeout(() => reject(new Error('Initialization timeout')), 30000)
         )
       ])
-      
+
       // Setup event listeners
       this.setupEventListeners()
-      
+
       // Setup keyboard shortcuts
       this.setupKeyboardShortcuts()
-      
+
       // Initialize UI state
       this.initializeUIState()
-      
+
       // Start performance monitoring
       if (this.config.performance.enableMonitoring) {
         const perfMonitor = this.components.get('performanceMonitor')
@@ -387,20 +387,20 @@ class AIVisionStudio {
           perfMonitor.start()
         }
       }
-      
+
       // Test AI service connection
       await this.testInitialConnection()
-      
+
       this.isInitialized = true
       this.showLoadingOverlay(false)
-      
+
       console.log('✅ AI Vision Studio initialized successfully with accessibility features')
-      
+
       const uiManager = this.components.get('uiManager')
       if (uiManager) {
         uiManager.showToast('System Ready', 'AI Vision Studio loaded with voice accessibility', 'success')
       }
-      
+
       // Announce readiness for blind users
       const ttsManager = this.components.get('ttsManager')
       if (ttsManager) {
@@ -411,19 +411,19 @@ class AIVisionStudio {
           )
         }, 1500)
       }
-      
+
       // Reset recovery attempts on successful initialization
       this.state.recoveryAttempts = 0
-      
+
     } catch (error) {
       console.error('❌ Failed to initialize AI Vision Studio:', error)
       this.showLoadingOverlay(false)
-      
+
       const uiManager = this.components.get('uiManager')
       if (uiManager) {
         uiManager.showToast('Initialization Error', error.message, 'error', { duration: 15000 })
       }
-      
+
       throw error
     }
   }
@@ -470,31 +470,31 @@ class AIVisionStudio {
         critical: true,
         timeout: 10000
       },
-      
+
       // Text-to-Speech Manager - For accessibility
       {
         name: 'ttsManager',
         component: TextToSpeechManager,
-        config: { 
+        config: {
           eventBus: this.eventBus,
-          ...this.config.tts 
+          ...this.config.tts
         },
         critical: false,
         timeout: 10000
       },
-      
+
       // Camera Manager - handles video capture and streaming
       {
-        name: 'cameraManager', 
+        name: 'cameraManager',
         component: CameraManager,
-        config: { 
+        config: {
           eventBus: this.eventBus,
-          ...this.config.camera 
+          ...this.config.camera
         },
         critical: true,
         timeout: 15000
       },
-      
+
       // AI Service - handles communication with AI server
       {
         name: 'aiService',
@@ -506,7 +506,7 @@ class AIVisionStudio {
         critical: true,
         timeout: 20000
       },
-      
+
       // Analysis Engine - manages real-time analysis
       {
         name: 'analysisEngine',
@@ -518,7 +518,7 @@ class AIVisionStudio {
         critical: true,
         timeout: 10000
       },
-      
+
       // Performance Monitor - tracks system performance
       {
         name: 'performanceMonitor',
@@ -537,34 +537,34 @@ class AIVisionStudio {
       initTasks.map(async ({ name, component: Component, config, critical, timeout }) => {
         try {
           console.log(`🔄 Initializing ${name}...`)
-          
+
           const instance = new Component(config)
-          
+
           // Add timeout for initialization
           await Promise.race([
             instance.initialize?.() || Promise.resolve(),
-            new Promise((_, reject) => 
+            new Promise((_, reject) =>
               setTimeout(() => reject(new Error(`${name} initialization timeout`)), timeout)
             )
           ])
-          
+
           this.components.set(name, instance)
-          
+
           // Track cleanup
           if (instance.shutdown) {
             this.cleanup.add(() => instance.shutdown())
           }
-          
+
           console.log(`✅ ${name} initialized successfully`)
           return { name, success: true, critical }
-          
+
         } catch (error) {
           console.error(`❌ Failed to initialize ${name}:`, error)
-          
+
           if (critical) {
             throw new Error(`Critical component ${name} failed: ${error.message}`)
           }
-          
+
           return { name, success: false, error, critical }
         }
       })
@@ -590,7 +590,7 @@ class AIVisionStudio {
 
     // Setup component dependencies after all are initialized
     this.setupComponentDependencies()
-    
+
     console.log('✅ All components initialized successfully')
   }
 
@@ -603,12 +603,12 @@ class AIVisionStudio {
     const uiManager = this.components.get('uiManager')
     const analysisEngine = this.components.get('analysisEngine')
     const ttsManager = this.components.get('ttsManager')
-    
+
     // Set dependencies for analysis engine
     if (analysisEngine && cameraManager && aiService && uiManager) {
       analysisEngine.setDependencies(cameraManager, aiService, uiManager)
     }
-    
+
     // Emit components ready event
     this.eventBus.emit('app:components-ready', {
       cameraManager,
@@ -666,10 +666,10 @@ class AIVisionStudio {
     // Analysis events
     eventBus.on('analysis:started', () => {
       this.state.isProcessing = true
-      
+
       const ttsManager = this.components.get('ttsManager')
       if (ttsManager && !this.state.realtimeEnabled) {
-        ttsManager.speak('Analyzing image...', { 
+        ttsManager.speak('Analyzing image...', {
           mode: 'ui_feedback',
           priority: 'normal'
         })
@@ -789,7 +789,7 @@ class AIVisionStudio {
           event.preventDefault()
           this.showSettings()
         }
-        
+
       } catch (error) {
         console.error('❌ Keyboard shortcut error:', error)
         this.handleError(error, 'Keyboard Shortcut')
@@ -888,7 +888,7 @@ class AIVisionStudio {
    */
   async quickAnalysisWithVoice() {
     const ttsManager = this.components.get('ttsManager')
-    
+
     try {
       if (!this.state.cameraActive) {
         if (ttsManager) {
@@ -906,7 +906,7 @@ class AIVisionStudio {
       }
 
       await this.analyzeCurrentFrame()
-      
+
     } catch (error) {
       if (ttsManager) {
         ttsManager.speak(`Analysis failed: ${error.message}`, {
@@ -926,7 +926,7 @@ class AIVisionStudio {
       if (!ttsManager) return
 
       let status = 'System status: '
-      
+
       if (this.state.cameraActive) {
         status += 'Camera is active. '
       } else {
@@ -952,7 +952,7 @@ class AIVisionStudio {
       }
 
       ttsManager.speak(status, { priority: 'high' })
-      
+
     } catch (error) {
       this.handleError(error, 'Read Status')
     }
@@ -964,16 +964,16 @@ class AIVisionStudio {
   initializeUIState() {
     try {
       const uiManager = this.components.get('uiManager')
-      
+
       // Set initial values
       uiManager.updateElement('analysisPrompt', 'value', this.config.analysis.defaultPrompt)
-      
+
       // Update system status
       this.updateSystemStatus()
-      
+
       // Apply theme
       this.applyTheme()
-      
+
     } catch (error) {
       console.error('❌ Failed to initialize UI state:', error)
     }
@@ -986,26 +986,26 @@ class AIVisionStudio {
     try {
       const uiManager = this.components.get('uiManager')
       if (!uiManager) return
-      
+
       // Update camera status
-      uiManager.updateStatus('camera', 
+      uiManager.updateStatus('camera',
         this.state.cameraActive ? 'connected' : 'disconnected',
         this.state.cameraActive ? 'Connected' : 'Disconnected'
       )
-      
+
       // Update AI status
       uiManager.updateStatus('ai',
-        this.state.aiConnected ? 'connected' : 'disconnected', 
+        this.state.aiConnected ? 'connected' : 'disconnected',
         this.state.aiConnected ? 'Connected' : 'Not Connected'
       )
-      
+
       // Update system status
       const systemReady = this.state.cameraActive && this.state.aiConnected
       const systemStatus = systemReady ? 'ready' : 'partial'
-      uiManager.updateElement('systemStatus', 'textContent', 
+      uiManager.updateElement('systemStatus', 'textContent',
         systemStatus === 'ready' ? 'System Ready' : 'System Partial'
       )
-      
+
     } catch (error) {
       console.error('❌ Failed to update system status:', error)
     }
@@ -1017,7 +1017,7 @@ class AIVisionStudio {
   async toggleCamera() {
     const cameraManager = this.components.get('cameraManager')
     const ttsManager = this.components.get('ttsManager')
-    
+
     try {
       if (this.state.cameraActive) {
         await cameraManager.stop()
@@ -1041,7 +1041,7 @@ class AIVisionStudio {
   toggleRealtimeAnalysis() {
     const analysisEngine = this.components.get('analysisEngine')
     const ttsManager = this.components.get('ttsManager')
-    
+
     try {
       if (this.state.realtimeEnabled) {
         analysisEngine.stopRealtime()
@@ -1066,7 +1066,7 @@ class AIVisionStudio {
    */
   async analyzeCurrentFrame() {
     const ttsManager = this.components.get('ttsManager')
-    
+
     try {
       if (!this.state.cameraActive) {
         const message = 'Please start the camera first'
@@ -1154,7 +1154,7 @@ Perfect for blind and visually impaired users to understand their surroundings.
   updatePerformanceDisplay(metrics) {
     try {
       const uiManager = this.components.get('uiManager')
-      
+
       // Update network latency
       if (metrics.networkLatency) {
         uiManager.updateElement('networkLatency', 'textContent', `${metrics.networkLatency}ms`)
@@ -1182,7 +1182,7 @@ Perfect for blind and visually impaired users to understand their surroundings.
    * Get application state
    */
   getState() {
-    return { 
+    return {
       ...this.state,
       voiceEnabled: this.state.voiceEnabled,
       ttsSupported: this.components.get('ttsManager')?.isSupported || false,
@@ -1198,7 +1198,7 @@ Perfect for blind and visually impaired users to understand their surroundings.
   updateConfig(updates) {
     try {
       this.config = { ...this.config, ...updates }
-      
+
       // Update TTS config if provided
       if (updates.tts) {
         const ttsManager = this.components.get('ttsManager')
@@ -1206,7 +1206,7 @@ Perfect for blind and visually impaired users to understand their surroundings.
           ttsManager.updateConfig(updates.tts)
         }
       }
-      
+
       // Notify components of config changes
       this.eventBus.emit('config:updated', this.config)
     } catch (error) {
@@ -1226,24 +1226,24 @@ Perfect for blind and visually impaired users to understand their surroundings.
    */
   async shutdown() {
     console.log('🔄 Shutting down AI Vision Studio...')
-    
+
     try {
       // Remove error boundary
       if (this.errorBoundary) {
         this.errorBoundary()
       }
-      
+
       // Stop all operations
       if (this.state.realtimeEnabled) {
         await this.safeToggleRealtime(false)
       }
-      
+
       // Run all cleanup functions with timeout
       const cleanupPromises = Array.from(this.cleanup).map(async (cleanupFn) => {
         try {
           await Promise.race([
             cleanupFn(),
-            new Promise((_, reject) => 
+            new Promise((_, reject) =>
               setTimeout(() => reject(new Error('Cleanup timeout')), 5000)
             )
           ])
@@ -1251,13 +1251,13 @@ Perfect for blind and visually impaired users to understand their surroundings.
           console.error('❌ Cleanup error:', error)
         }
       })
-      
+
       await Promise.allSettled(cleanupPromises)
-      
+
       // Clear components and cleanup
       this.components.clear()
       this.cleanup.clear()
-      
+
       // Reset state
       this.isInitialized = false
       this.initializationPromise = null
@@ -1272,9 +1272,9 @@ Perfect for blind and visually impaired users to understand their surroundings.
         recoveryAttempts: 0,
         maxRecoveryAttempts: 3
       }
-      
+
       console.log('✅ AI Vision Studio shut down complete')
-      
+
     } catch (error) {
       console.error('💥 Shutdown error:', error)
     }
@@ -1286,7 +1286,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   try {
     console.log('🎯 DOM loaded, initializing AI Vision Studio...')
     window.aiVisionStudio = new AIVisionStudio()
-    
+
     // Add global reference for debugging
     if (typeof window !== 'undefined') {
       window.debugAIVision = () => {
@@ -1296,10 +1296,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.log('Config:', window.aiVisionStudio.config)
       }
     }
-    
+
   } catch (error) {
     console.error('💥 Failed to initialize app:', error)
-    
+
     // Show fallback error UI with enhanced styling
     document.body.innerHTML = `
       <div style="
@@ -1390,7 +1390,7 @@ document.addEventListener('visibilitychange', () => {
     if (window.aiVisionStudio && window.aiVisionStudio.isInitialized) {
       const eventBus = window.aiVisionStudio.eventBus
       if (eventBus) {
-        eventBus.emit('app:visibility-changed', { 
+        eventBus.emit('app:visibility-changed', {
           hidden: document.hidden,
           timestamp: Date.now()
         })
